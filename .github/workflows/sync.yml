@@ -1,0 +1,47 @@
+name: Sync from OneDrive
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  push:
+    branches: [main]
+    paths: ["sync/**", "app/logs.py", "app/data.enc", ".github/workflows/sync.yml"]
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Rebuild even if nothing changed"
+        default: "0"
+permissions:
+  contents: write
+concurrency:
+  group: sync
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q openpyxl==3.1.5 requests==2.32.3 cryptography==44.0.0
+      - name: Read the workbooks and rebuild the page
+        env:
+          E1_URL: ${{ secrets.E1_URL }}
+          E2_URL: ${{ secrets.E2_URL }}
+          SITE_PW: ${{ secrets.SITE_PW }}
+          DATA_KEY: ${{ secrets.DATA_KEY }}
+          FORCE: ${{ github.event.inputs.force || '0' }}
+        run: |
+          if [ -z "$E1_URL" ] || [ -z "$E2_URL" ] || [ -z "$SITE_PW" ] || [ -z "$DATA_KEY" ]; then
+            echo "Secrets not set yet (E1_URL, E2_URL, SITE_PW, DATA_KEY) - skipping"; exit 0
+          fi
+          python sync/build_site.py
+      - name: Publish if changed
+        run: |
+          if git diff --quiet; then echo "Nothing to publish"; exit 0; fi
+          git config user.name "vc-sync-bot"
+          git config user.email "vc-sync-bot@users.noreply.github.com"
+          git add index.html sync/last.sha256
+          git commit -m "Sync from OneDrive $(TZ=Asia/Riyadh date '+%Y-%m-%d %H:%M')"
+          git push
